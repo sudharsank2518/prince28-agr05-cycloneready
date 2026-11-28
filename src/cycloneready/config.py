@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.2"
 
     llm_timeout_seconds: float = 30.0
+
+    # LLM provider rate-limit protection
+    llm_gemini_min_interval_seconds: float = 5.0
+    llm_groq_min_interval_seconds: float = 2.5
+    llm_groq_tokens_per_minute: int = 6000
     usd_to_inr: float = 95.0
 
     # Prompt directory

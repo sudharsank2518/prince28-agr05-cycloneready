@@ -3,7 +3,11 @@
 from typing import Any
 
 from cycloneready.config import Settings
-from cycloneready.llm.gateway import LLMGateway, OpenAICompatibleProvider
+from cycloneready.llm.gateway import (
+    LLMGateway,
+    OpenAICompatibleProvider,
+    ProviderRateLimiter,
+)
 
 
 def create_llm_gateway(
@@ -39,10 +43,22 @@ def create_llm_gateway(
             require_api_key=False,
         )
 
+    rate_limiters = {
+        "gemini": ProviderRateLimiter(
+            min_interval_seconds=settings.llm_gemini_min_interval_seconds,
+        ),
+        "groq": ProviderRateLimiter(
+            min_interval_seconds=settings.llm_groq_min_interval_seconds,
+            tokens_per_minute=settings.llm_groq_tokens_per_minute,
+        ),
+        "ollama": ProviderRateLimiter(),
+    }
+
     return LLMGateway(
         primary=primary,
         fallback=fallback,
         tertiary=tertiary,
+        rate_limiters=rate_limiters,
         retry_attempts=2,
         retry_delay_seconds=1.0,
         usd_to_inr=settings.usd_to_inr,
