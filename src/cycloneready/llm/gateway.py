@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -162,6 +163,62 @@ def estimate_messages_tokens(messages: list[dict[str, str]]) -> int:
         total += estimate_tokens(message.get("content", ""))
         total += 3
     return total
+
+
+class ProviderRateLimiter:
+    """Pace provider requests and track estimated tokens in a rolling window."""
+
+    def __init__(
+        self,
+        *,
+        min_interval_seconds: float = 0.0,
+        tokens_per_minute: int | None = None,
+    ):
+        self.min_interval_seconds = max(0.0, min_interval_seconds)
+        self.tokens_per_minute = tokens_per_minute
+        self.last_request_at: float | None = None
+        self.recent_tokens: deque[tuple[float, int]] = deque()
+        self.lock = asyncio.Lock()
+
+    async def acquire(self, estimated_tokens: int = 0) -> None:
+        """Wait until this provider can safely accept another request."""
+        estimated_tokens = max(1, estimated_tokens)
+
+        while True:
+            async with self.lock:
+                now = time.monotonic()
+
+                while self.recent_tokens and now - self.recent_tokens[0][0] >= 60:
+                    self.recent_tokens.popleft()
+
+                interval_wait = 0.0
+                if self.last_request_at is not None:
+                    interval_wait = max(
+                        0.0,
+                        self.min_interval_seconds - (now - self.last_request_at),
+                    )
+
+                token_wait = 0.0
+                if (
+                    self.tokens_per_minute
+                    and self.recent_tokens
+                    and sum(tokens for _, tokens in self.recent_tokens) + estimated_tokens
+                    > self.tokens_per_minute
+                ):
+                    token_wait = max(
+                        0.0,
+                        60 - (now - self.recent_tokens[0][0]),
+                    )
+
+                wait_seconds = max(interval_wait, token_wait)
+
+                if wait_seconds <= 0:
+                    self.last_request_at = now
+                    if self.tokens_per_minute:
+                        self.recent_tokens.append((now, estimated_tokens))
+                    return
+
+            await asyncio.sleep(wait_seconds)
 
 
 def cost_inr(
@@ -473,6 +530,7 @@ class LLMGateway:
         recovery_timeout: float = 30.0,
         usd_to_inr: float = 95.0,
         recorder: Any | None = None,
+        rate_limiters: dict[str, ProviderRateLimiter] | None = None,
         max_retries: int | None = None,
         retry_delay: float | None = None,
     ):
@@ -489,6 +547,7 @@ class LLMGateway:
         self.retry_delay_seconds = retry_delay_seconds
         self.usd_to_inr = usd_to_inr
         self.recorder = recorder
+        self.rate_limiters = rate_limiters or {}
         self.system_prompt = ""
 
         providers = [primary, fallback]
@@ -572,6 +631,10 @@ class LLMGateway:
 
         for attempt in range(self.retry_attempts):
             try:
+                limiter = self.rate_limiters.get(provider.name)
+                if limiter is not None:
+                    await limiter.acquire(estimate_messages_tokens(messages) + max_tokens)
+
                 if response_format is None:
                     return await provider.generate(
                         messages,
@@ -758,6 +821,10 @@ class LLMGateway:
 
             for attempt in range(self.retry_attempts):
                 try:
+                    limiter = self.rate_limiters.get(provider.name)
+                    if limiter is not None:
+                        await limiter.acquire(estimated_input + max_tokens)
+
                     async for event in provider.stream(
                         messages,
                         temperature=temperature,
