@@ -12,6 +12,7 @@ from cycloneready.db.models import IngestItem
 from cycloneready.ingest.fetch import Fetcher
 from cycloneready.ingest.parse import parse_file
 from cycloneready.ingest.store import save_document
+from cycloneready.llm.doc_meta import DocMeta
 from cycloneready.llm.extract import (
     chunk_pages,
     extract_metadata,
@@ -21,6 +22,28 @@ from cycloneready.llm.extract import (
 
 class PermanentIngestError(Exception):
     """An ingestion error that should not be retried."""
+
+
+def _ibtracs_metadata() -> DocMeta:
+    """Build metadata for IBTrACS data without calling the LLM."""
+
+    return DocMeta(
+        doc_kind="other",
+        year=None,
+        language="English",
+        summary="IBTrACS tropical cyclone track observations.",
+        topics=[
+            "cyclone",
+            "tropical cyclone",
+            "storm tracks",
+            "cyclone observations",
+        ],
+        hazard=["cyclone"],
+        phase=["monitoring"],
+        action=[],
+        responsible=[],
+        warning_stage=[],
+    )
 
 
 async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
@@ -73,28 +96,33 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
         # Parse the downloaded document.
         parsed = parse_file(path)
 
-        # Extract structured metadata from the parsed pages.
-        page_texts = [page.text for page in parsed.pages]
-        chunks = chunk_pages(page_texts)
-
+        # Extract structured metadata from the parsed document.
         metadata = None
 
-        if chunks:
-            prompt_path = settings.prompts_dir / "extract_v1.md"
-            prompt = prompt_path.read_text(encoding="utf-8")
+        if parsed.parser == "ibtracs_csv":
+            # Observations are already extracted by the CSV parser.
+            # Do not send the entire dataset to the LLM.
+            metadata = _ibtracs_metadata()
+        else:
+            page_texts = [page.text for page in parsed.pages]
+            chunks = chunk_pages(page_texts)
 
-            metadata_results = []
+            if chunks:
+                prompt_path = settings.prompts_dir / "extract_v1.md"
+                prompt = prompt_path.read_text(encoding="utf-8")
 
-            for chunk in chunks:
-                extracted, _ = await extract_metadata(
-                    ctx["gateway"],
-                    prompt,
-                    "v1",
-                    chunk,
-                )
-                metadata_results.append(extracted)
+                metadata_results = []
 
-            metadata = merge_metadata(metadata_results)
+                for chunk in chunks:
+                    extracted, _ = await extract_metadata(
+                        ctx["gateway"],
+                        prompt,
+                        "v1",
+                        chunk,
+                    )
+                    metadata_results.append(extracted)
+
+                metadata = merge_metadata(metadata_results)
 
         # Save the document, pages, metadata, and completed queue status.
         async with sessionmaker() as session, session.begin():
