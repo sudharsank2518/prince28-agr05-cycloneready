@@ -15,9 +15,15 @@ from cycloneready.db.session import make_engine, make_sessionmaker
 from cycloneready.llm import create_llm_gateway
 from cycloneready.llm.recorder import create_llm_recorder
 from cycloneready.logging_setup import setup_logging
-from cycloneready.workers.main import WorkerSettings
 
 logger = logging.getLogger("cycloneready")
+
+
+def _get_worker_settings():
+    """Load worker settings only when the embedded worker is enabled."""
+    from cycloneready.workers.main import WorkerSettings
+
+    return WorkerSettings
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,16 +42,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             if settings.worker_in_api:
+                worker_settings = _get_worker_settings()
+
                 logger.info("Starting embedded ARQ worker.")
 
                 worker_started = asyncio.Event()
 
                 async def on_worker_startup(ctx):
-                    await WorkerSettings.on_startup(ctx)
+                    await worker_settings.on_startup(ctx)
                     worker_started.set()
 
                 worker = create_worker(
-                    WorkerSettings,
+                    worker_settings,
                     handle_signals=False,
                     on_startup=on_worker_startup,
                 )

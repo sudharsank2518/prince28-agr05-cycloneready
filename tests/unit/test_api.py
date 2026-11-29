@@ -274,17 +274,17 @@ def test_embedded_worker_starts_and_stops(tmp_path, monkeypatch):
     )
 
     monkeypatch.setattr(
-        "cycloneready.api.main.WorkerSettings",
-        fake_settings,
+        "cycloneready.api.main._get_worker_settings",
+        lambda: fake_settings,
     )
 
     app = create_app(settings)
 
     with TestClient(app):
         assert startup_called.wait(timeout=2)
-        assert worker_kwargs["handle_signals"] is False
 
-    assert shutdown_called.is_set()
+    assert shutdown_called.wait(timeout=2)
+    assert worker_kwargs["handle_signals"] is False
 
 
 def test_embedded_worker_disabled_does_not_start(tmp_path, monkeypatch):
