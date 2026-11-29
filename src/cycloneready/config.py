@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # Worker limits
     ingest_concurrency: int = 1
     ingest_rpm: float = 12.0
-    ingest_job_timeout: int = 600
+    ingest_job_timeout: int = 3600
     ingest_max_tries: int = 3
 
     @field_validator("database_url")
