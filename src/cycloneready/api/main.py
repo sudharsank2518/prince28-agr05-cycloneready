@@ -1,8 +1,10 @@
 """App factory: build a fully wired FastAPI app from settings."""
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
+from arq.worker import create_worker
 from fastapi import APIRouter, FastAPI
 
 from cycloneready.api.errors import register_error_handlers
@@ -13,6 +15,7 @@ from cycloneready.db.session import make_engine, make_sessionmaker
 from cycloneready.llm import create_llm_gateway
 from cycloneready.llm.recorder import create_llm_recorder
 from cycloneready.logging_setup import setup_logging
+from cycloneready.workers.main import WorkerSettings
 
 logger = logging.getLogger("cycloneready")
 
@@ -28,10 +31,62 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        worker = None
+        worker_task = None
+
         try:
+            if settings.worker_in_api:
+                logger.info("Starting embedded ARQ worker.")
+
+                worker_started = asyncio.Event()
+
+                async def on_worker_startup(ctx):
+                    await WorkerSettings.on_startup(ctx)
+                    worker_started.set()
+
+                worker = create_worker(
+                    WorkerSettings,
+                    handle_signals=False,
+                    on_startup=on_worker_startup,
+                )
+
+                worker_task = asyncio.create_task(worker.async_run())
+                startup_task = asyncio.create_task(worker_started.wait())
+
+                done, _ = await asyncio.wait(
+                    {worker_task, startup_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+
+                if worker_task in done:
+                    startup_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await startup_task
+                    await worker_task
+                    raise RuntimeError("ARQ worker exited before startup.")
+
+                await startup_task
+
+                if worker_task.done():
+                    await worker_task
+                    raise RuntimeError("ARQ worker exited during startup.")
+
+                logger.info("Embedded ARQ worker started.")
+
             yield
+
         finally:
-            await engine.dispose()
+            try:
+                if worker is not None:
+                    logger.info("Stopping embedded ARQ worker.")
+                    await worker.close()
+
+                    if worker_task is not None and not worker_task.done():
+                        with suppress(asyncio.CancelledError):
+                            await worker_task
+
+            finally:
+                await engine.dispose()
 
     app = FastAPI(
         title=settings.app_name,
@@ -39,30 +94,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Store application dependencies.
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessionmaker
 
-    # Configure LLM usage recording.
     app.state.llm_recorder = create_llm_recorder(sessionmaker)
 
-    # Create the LLM gateway.
     app.state.llm_gateway = create_llm_gateway(
         settings,
         recorder=app.state.llm_recorder,
     )
 
-    # Load the system prompt once during application creation.
     prompt_path = settings.prompts_dir / "chat_system_v1.md"
     app.state.system_prompt = prompt_path.read_text(encoding="utf-8")
     app.state.llm_gateway.system_prompt = app.state.system_prompt
 
-    # Register middleware and error handlers.
     app.middleware("http")(request_context)
     register_error_handlers(app)
 
-    # Register version 1 API routes.
     v1 = APIRouter(prefix="/v1")
     v1.include_router(documents.router)
     v1.include_router(cyclones.router)

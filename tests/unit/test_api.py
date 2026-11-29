@@ -1,4 +1,6 @@
-from unittest.mock import AsyncMock
+import asyncio
+import threading
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -183,7 +185,6 @@ def test_get_document_pages_rejects_invalid_limit(client):
 
 
 def test_ingest_stats_returns_status_counts_and_oldest_age(client):
-    import asyncio
     from datetime import UTC, datetime, timedelta
 
     from cycloneready.db.models import IngestItem, IngestJob
@@ -226,3 +227,82 @@ def test_ingest_stats_requires_admin_token(client):
     response = client.get("/v1/ingest/stats")
 
     assert response.status_code == 401
+
+
+def test_embedded_worker_starts_and_stops(tmp_path, monkeypatch):
+    settings = Settings(
+        app_env="ci",
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'worker.db').as_posix()}",
+        worker_in_api=True,
+    )
+
+    startup_called = threading.Event()
+    shutdown_called = threading.Event()
+    stop_event = None
+    worker_kwargs = {}
+
+    async def fake_startup(ctx):
+        startup_called.set()
+
+    fake_settings = MagicMock()
+    fake_settings.on_startup = fake_startup
+
+    async def fake_async_run():
+        nonlocal stop_event
+
+        stop_event = asyncio.Event()
+
+        await worker_kwargs["on_startup"]({})
+
+        await stop_event.wait()
+
+    async def fake_close():
+        shutdown_called.set()
+        stop_event.set()
+
+    fake_worker = MagicMock()
+    fake_worker.async_run = fake_async_run
+    fake_worker.close = fake_close
+
+    def fake_create_worker(*args, **kwargs):
+        worker_kwargs.update(kwargs)
+        return fake_worker
+
+    monkeypatch.setattr(
+        "cycloneready.api.main.create_worker",
+        fake_create_worker,
+    )
+
+    monkeypatch.setattr(
+        "cycloneready.api.main.WorkerSettings",
+        fake_settings,
+    )
+
+    app = create_app(settings)
+
+    with TestClient(app):
+        assert startup_called.wait(timeout=2)
+        assert worker_kwargs["handle_signals"] is False
+
+    assert shutdown_called.is_set()
+
+
+def test_embedded_worker_disabled_does_not_start(tmp_path, monkeypatch):
+    settings = Settings(
+        app_env="ci",
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'no-worker.db').as_posix()}",
+        worker_in_api=False,
+    )
+
+    def unexpected_worker(*args, **kwargs):
+        pytest.fail("Worker should not start when worker_in_api is False")
+
+    monkeypatch.setattr(
+        "cycloneready.api.main.create_worker",
+        unexpected_worker,
+    )
+
+    app = create_app(settings)
+
+    with TestClient(app):
+        assert app.state.settings.worker_in_api is False
