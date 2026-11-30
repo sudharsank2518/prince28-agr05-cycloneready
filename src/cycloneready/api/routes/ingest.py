@@ -8,11 +8,13 @@ from typing import Annotated, Any
 
 from arq.connections import ArqRedis
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from cycloneready.api.deps import DbSessionDep, SettingsDep
-from cycloneready.db.models import IngestItem, IngestJob
+from cycloneready.db.models import Document, IngestItem, IngestJob
+from cycloneready.ingest.store import document_id
 from cycloneready.workers.queue import (
     enqueue_ingest_item,
     get_redis_pool,
@@ -81,43 +83,88 @@ def load_latest_manifest(manifest_file: Path) -> list[dict[str, Any]]:
     ]
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("")
 async def create_ingest_job(
     session: DbSessionDep,
     settings: SettingsDep,
     pool: RedisDep,
     _: Annotated[None, Depends(require_admin)],
-    limit: Annotated[int, Query(ge=1, le=100)] = 10,
-) -> dict:
-    """Create an ingestion job and enqueue its documents."""
+    limit: Annotated[int, Query(ge=1, le=2000)] = 10,
+    source: Annotated[str | None, Query()] = None,
+    retry_failed: Annotated[bool, Query()] = False,
+) -> Any:
+    """Create an ingestion job and enqueue new or failed documents."""
 
-    records = load_latest_manifest(settings.manifest_file)[:limit]
+    parsed_result = await session.execute(
+        select(Document.external_id).where(Document.doc_type != "record")
+    )
+    parsed_ids = set(parsed_result.scalars().all())
+
+    active_result = await session.execute(
+        select(IngestItem.record).where(IngestItem.status.in_(["queued", "processing"]))
+    )
+    active_records = active_result.scalars().all()
+
+    active_ids = {
+        document_id(record["sha256"]) for record in active_records if record.get("sha256")
+    }
+
+    def matches_source(record: dict[str, Any]) -> bool:
+        record_source = record.get("source")
+        return not source or (
+            isinstance(record_source, str) and record_source.casefold() == source.casefold()
+        )
+
+    if retry_failed:
+        result = await session.execute(
+            select(IngestItem)
+            .where(IngestItem.status == "dead")
+            .order_by(IngestItem.updated_at.asc())
+        )
+        failed_items = result.scalars().all()
+
+        records = [
+            item.record
+            for item in failed_items
+            if matches_source(item.record)
+            and item.record.get("sha256")
+            and document_id(item.record["sha256"]) not in parsed_ids
+            and document_id(item.record["sha256"]) not in active_ids
+        ][:limit]
+
+    else:
+        manifest_records = load_latest_manifest(settings.manifest_file)
+
+        records = [
+            record
+            for record in manifest_records
+            if matches_source(record)
+            and record.get("sha256")
+            and document_id(record["sha256"]) not in parsed_ids
+            and document_id(record["sha256"]) not in active_ids
+        ][:limit]
 
     if not records:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No successfully downloaded documents found in the manifest.",
-        )
+        return {
+            "job_id": None,
+            "requested": 0,
+            "queued": 0,
+            "status": "nothing_to_do",
+            "message": "No new or eligible failed documents found.",
+        }
 
     job_id = uuid.uuid4().hex
 
     job = IngestJob(
         id=job_id,
         requested=len(records),
-        items=[
-            IngestItem(
-                record=record,
-                status="queued",
-            )
-            for record in records
-        ],
+        items=[IngestItem(record=record, status="queued") for record in records],
     )
 
     session.add(job)
     await session.commit()
 
     item_ids = [item.id for item in job.items]
-
     queued = 0
 
     for item_id in item_ids:
@@ -126,12 +173,15 @@ async def create_ingest_job(
         if result is not None:
             queued += 1
 
-    return {
-        "job_id": job_id,
-        "requested": len(records),
-        "queued": queued,
-        "status": "queued",
-    }
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "job_id": job_id,
+            "requested": len(records),
+            "queued": queued,
+            "status": "queued",
+        },
+    )
 
 
 @router.get("/dead-letter")

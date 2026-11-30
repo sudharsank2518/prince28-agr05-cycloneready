@@ -85,6 +85,8 @@ services:
     build: .
     command: ["arq", "cycloneready.workers.main.WorkerSettings"]
     environment: *app-env
+    volumes:
+      - ./data/raw:/app/data/raw
     depends_on:
       db:
         condition: service_healthy
