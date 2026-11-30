@@ -36,8 +36,8 @@ class DocumentRepository:
                 if key == "document":
                     condition = Document.document == value
 
-                elif key == "tags":
-                    condition = cast(Document.metadata_, JSONB).contains({"tags": [value]})
+                elif key in {"tags", "topics"}:
+                    condition = cast(Document.metadata_, JSONB).contains({key: [value]})
 
                 elif key == "year":
                     year_value = int(value) if value.isdigit() else value

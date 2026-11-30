@@ -15,6 +15,7 @@ SAMPLE = [
         "id": "001",
         "title": "Alpha guideline",
         "year": 2023,
+        "topics": ["evacuation", "cyclone preparedness"],
         "published_on": "2023-01-15",
     },
     {
@@ -61,7 +62,11 @@ def client(tmp_path):
                     doc_type="record",
                     published_on=date.fromisoformat(record["published_on"]),
                     sha256=fingerprint,
-                    metadata_={"year": record["year"]},
+                    metadata_={
+                        key: value
+                        for key, value in record.items()
+                        if key not in ("id", "title", "published_on")
+                    },
                 )
                 session.add(document)
 
