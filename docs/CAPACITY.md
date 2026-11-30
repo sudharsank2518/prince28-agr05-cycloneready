@@ -2,14 +2,37 @@
 
 ## Current measured corpus
 
-- Collected files: 5
-- PDF pages: 450
-- Approximate extracted text tokens: 4,248,770
-- Approximate 500-token chunks: 8,498
-- Measured PDF tokens per page: 501.71
-- Current disk usage: 66.56 MB
+Database measurements captured on 30 November 2026 from the configured Neon PostgreSQL database.
 
-The current corpus contains historical cyclone data and disaster-management reference documents. Token counts are approximate character-based estimates, not exact tokenizer results.
+| Document type | Documents | Pages | Extracted characters |
+|---|---:|---:|---:|
+| PDF | 9 | 1,368 | 2,871,500 |
+| Cyclone CSV | 1 | 5,401 | 15,949,174 |
+| Records | 50 | 0 | 0 |
+| **Total** | **60** | **6,769** | **18,820,674** |
+
+### PDF capacity estimates
+
+- PDF documents ingested: 9
+- PDF pages: 1,368
+- Extracted PDF characters: 2,871,500
+- Approximate PDF tokens: 717,875 (characters divided by four)
+- Approximate 500-token chunks: 1,436 (before overlap)
+
+These token and chunk counts are estimates, not exact tokenizer measurements.
+
+### Local raw-file storage
+
+Measured using `du -sh` on 30 November 2026:
+
+| Directory | Disk usage |
+|---|---:|
+| `data/additional_pdfs` | 46 MB |
+| `data/manual_pdfs` | 52 MB |
+| `data/raw` | 16 MB |
+| **Total** | **Approximately 114 MB** |
+
+The local data directory contains 10 reference PDFs, but only 9 are currently represented as PDF documents in the database. `NDMA_Nuclear_Radiological_Emergencies.pdf` is present locally but is not included in the database measurements.
 
 ## Planned project knowledge
 
@@ -42,7 +65,8 @@ A full capacity estimate will be prepared after the original solution document a
 ## Limitations
 
 - Token counts are approximate, using extracted characters divided by four.
-- The current dataset has no PDF pages.
+- Local raw-file storage and database storage are different measurements.
+- The database contains 9 PDFs, while 10 reference PDFs are present locally.
 - The current measurements do not include the future solution document.
 - No embedding provider, vector dimension or database storage cost is assumed.
 - Historical cyclone observations alone do not represent the complete knowledge required for disaster preparedness and response.
