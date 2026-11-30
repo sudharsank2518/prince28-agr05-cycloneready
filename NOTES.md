@@ -1289,3 +1289,24 @@ Remaining Git review, final test verification and any required documentation com
   - Completed: 6
   - Dead: 2
   - Oldest queued age: 37,475 seconds.
+
+## Day 10 — Ingestion Report Results
+
+- Generated `docs/INGEST_REPORT.md` using `scripts/ingest_report.py`.
+- The report reads the configured database in read-only mode.
+- Database snapshot generated on 2026-11-30:
+  - Ingestion jobs: 2
+  - Ingestion items: 11
+  - Completed: 7
+  - Dead-letter: 4
+  - Queued: 0
+  - Processing: 0
+  - Total worker attempts: 27
+  - Pages recorded on ingestion items: 6,221
+  - Saved documents: 60 (50 records, 9 PDFs, 1 cyclone CSV)
+  - Saved pages: 6,769
+  - Cyclone observations: 175,595
+- The four dead-letter items already have corresponding saved documents in the database. They were not eligible for retry.
+- The 6,221 pages recorded on ingestion items and 6,769 pages saved in the database are different measurements.
+- Added three learning points covering Redis queues, retry/dead-letter handling, and queue-versus-database status.
+- Worker-kill and recovery demonstration remains pending; it must be tested without creating duplicate documents.
