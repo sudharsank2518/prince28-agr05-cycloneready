@@ -244,13 +244,13 @@ def test_merge_metadata_clears_conflicting_years():
     assert merged.year is None
 
 
-def test_merge_metadata_clears_year_when_another_chunk_has_no_year():
+def test_merge_metadata_keeps_year_when_another_chunk_has_no_year():
     first = DocMeta.model_validate(VALID_METADATA)
     second = DocMeta.model_validate({**VALID_METADATA, "year": None})
 
     merged = merge_metadata([first, second])
 
-    assert merged.year is None
+    assert merged.year == 2024
 
 
 def test_merge_metadata_rejects_empty_results():
