@@ -63,3 +63,20 @@
 - Redis queues allow document ingestion to run asynchronously, separately from API requests.
 - Retry limits and dead-letter handling help prevent endless retries when providers fail or hit rate limits.
 - Queue status and database storage must be checked separately because a failed queue item does not necessarily mean the document is missing.
+
+## Worker Crash-Recovery Verification
+
+**Verification date:** 2026-11-30
+
+- Test job: day10-worker-recovery-proof-4
+- Initial worker started attempt 1 and was forcefully terminated during execution.
+- Redis DB 1 still contained the queued job after termination.
+- A replacement worker recovered the job on attempt 2.
+- Final result: completed successfully.
+
+Observed output:
+
+PROBE_STARTED marker=day10-worker-recovery-proof-4 attempt=2
+PROBE_COMPLETED marker=day10-worker-recovery-proof-4 attempt=2
+
+This isolated test used Redis DB 1 and did not modify the production queue or application database.
