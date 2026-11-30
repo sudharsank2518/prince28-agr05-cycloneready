@@ -21,6 +21,7 @@ ROWS = [
         "year": 2024,
         "hazard": "cyclone",
         "tags": ["a", "b"],
+        "topics": ["evacuation", "preparedness"],
     },
     {
         "id": "002",
@@ -29,6 +30,7 @@ ROWS = [
         "year": 2025,
         "hazard": "flood",
         "tags": ["b"],
+        "topics": ["flood safety"],
     },
     {
         "id": "003",
@@ -37,6 +39,7 @@ ROWS = [
         "year": 2025,
         "hazard": "cyclone",
         "tags": [],
+        "topics": ["preparedness"],
     },
 ]
 
@@ -93,6 +96,8 @@ async def test_migrations_created_the_tables(settings):
         ({"doc_kind": "circular"}, ["001", "003"]),
         ({"year": "2025"}, ["002", "003"]),
         ({"tags": "b"}, ["001", "002"]),
+        ({"topics": "evacuation"}, ["001"]),
+        ({"topics": "preparedness"}, ["001", "003"]),
         ({"doc_kind": "circular", "year": "2025"}, ["003"]),
         ({"hazard": "cyclone"}, ["001", "003"]),
         (
@@ -144,6 +149,16 @@ def test_api_against_real_database(seeded):
         data = response.json()
         assert data["total"] == 2
         assert [item["id"] for item in data["items"]] == ["001", "003"]
+
+        topic_response = client.get(
+            "/v1/documents",
+            params={"topics": "preparedness"},
+        )
+
+        assert topic_response.status_code == 200
+        topic_data = topic_response.json()
+        assert topic_data["total"] == 2
+        assert [item["id"] for item in topic_data["items"]] == ["001", "003"]
 
 
 def test_loader_is_idempotent(database_url, tmp_path):
