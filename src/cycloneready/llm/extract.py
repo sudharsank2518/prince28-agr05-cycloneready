@@ -142,7 +142,8 @@ def merge_metadata(results: list[DocMeta]) -> DocMeta:
 
     years = [item.year for item in results]
 
-    year = years[0] if years[0] is not None and all(item == years[0] for item in years) else None
+    known_years = {item for item in years if item is not None}
+    year = known_years.pop() if len(known_years) == 1 else None
 
     def unique_values(field: str) -> list[str]:
         values = []
