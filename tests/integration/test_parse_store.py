@@ -1,12 +1,23 @@
 """Integration tests for storing parsed documents and parsing failures."""
 
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import select
 
 from cycloneready.config import Settings
-from cycloneready.db.models import Document, Page, ParseFailure
+from cycloneready.db.models import (
+    CycloneObservation,
+    Document,
+    Page,
+    ParseFailure,
+)
 from cycloneready.db.session import make_engine, make_sessionmaker
-from cycloneready.ingest.parse import ParsedDoc, ParsedPage
+from cycloneready.ingest.parse import (
+    CycloneObservationData,
+    ParsedDoc,
+    ParsedPage,
+)
 from cycloneready.ingest.store import save_document, save_failure
 
 
@@ -193,3 +204,64 @@ async def test_reingestion_preserves_extracted_metadata(db_session):
     assert updated.metadata_["topics"] == ["cyclone preparedness"]
     assert updated.metadata_["parser"] == "pymupdf"
     assert updated.metadata_["ocr_candidate_pages"] == [1]
+
+
+async def test_reingestion_replaces_observations_without_duplicates(db_session):
+    path = "data/raw/test/observation-guide.csv"
+
+    parsed = ParsedDoc(
+        parser="pandas",
+        kind="csv",
+        title="Cyclone Observations",
+        pages=[
+            ParsedPage(
+                page_no=1,
+                text="Cyclone observation data.",
+            )
+        ],
+        observations=[
+            CycloneObservationData(
+                storm_id="TEST20261201",
+                storm_number=1,
+                basin="North Indian Ocean",
+                subbasin="Bay of Bengal",
+                observed_at=datetime(2026, 12, 1, 6, 0, tzinfo=UTC),
+                nature="Cyclonic Storm",
+                latitude=13.1,
+                longitude=80.3,
+                wind_speed_kt=45.0,
+                pressure_mb=990.0,
+            )
+        ],
+    )
+
+    first = await save_document(
+        db_session,
+        path=path,
+        sha256="e" * 64,
+        source_url="https://example.com/observations.csv",
+        licence="CC BY 4.0",
+        parsed=parsed,
+    )
+
+    await db_session.flush()
+
+    await save_document(
+        db_session,
+        path=path,
+        sha256="e" * 64,
+        source_url="https://example.com/observations.csv",
+        licence="CC BY 4.0",
+        parsed=parsed,
+    )
+
+    observations = list(
+        (
+            await db_session.scalars(
+                select(CycloneObservation).where(CycloneObservation.document_id == first.id)
+            )
+        ).all()
+    )
+
+    assert len(observations) == 1
+    assert observations[0].storm_id == "TEST20261201"
