@@ -1,6 +1,11 @@
 """Database helpers for background ingestion jobs."""
 
-from arq.constants import job_key_prefix, result_key_prefix
+from arq.constants import (
+    in_progress_key_prefix,
+    job_key_prefix,
+    result_key_prefix,
+    retry_key_prefix,
+)
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -26,6 +31,12 @@ async def recover_unfinished_items(
             .values(status="dead")
         )
 
+        # Capture interrupted items before changing their status.
+        result = await session.execute(
+            select(IngestItem.id).where(IngestItem.status == "processing")
+        )
+        interrupted_ids = set(result.scalars().all())
+
         # A worker may have been killed while processing an item.
         await session.execute(
             update(IngestItem).where(IngestItem.status == "processing").values(status="queued")
@@ -50,14 +61,16 @@ async def recover_unfinished_items(
     try:
         for item_id in item_ids:
             job_id = f"ingest:{item_id}"
-            job_key = f"{job_key_prefix}{job_id}"
-            result_key = f"{result_key_prefix}{job_id}"
 
-            # Remove an old result only if no job currently exists.
-            if not await pool.exists(job_key):
-                await pool.delete(result_key)
+            if item_id in interrupted_ids:
+                # Remove only stale ARQ keys belonging to the interrupted job.
+                await pool.delete(
+                    f"{job_key_prefix}{job_id}",
+                    f"{result_key_prefix}{job_id}",
+                    f"{in_progress_key_prefix}{job_id}",
+                    f"{retry_key_prefix}{job_id}",
+                )
 
-            # Existing active jobs are left untouched.
             job = await enqueue_ingest_item(pool, item_id)
 
             if job is not None:

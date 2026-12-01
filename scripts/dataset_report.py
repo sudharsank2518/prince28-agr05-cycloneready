@@ -74,24 +74,24 @@ def read_manifest():
 
 
 def inspect_pdf(path):
-    """Return PDF page count, approximate tokens and scanned pages."""
+    """Return PDF page count, approximate tokens and pages without text."""
     try:
         reader = PdfReader(str(path), strict=False)
         page_count = len(reader.pages)
         characters = 0
-        scanned_pages = 0
+        pages_without_text = 0
 
         for page in reader.pages:
             page_text = page.extract_text() or ""
             characters += len(page_text.strip())
 
             if not page_text.strip():
-                scanned_pages += 1
+                pages_without_text += 1
 
         return {
             "pages": page_count,
             "tokens": characters // CHARS_PER_TOKEN,
-            "scanned_pages": scanned_pages,
+            "pages_without_text": pages_without_text,
             "error": None,
         }
 
@@ -99,7 +99,7 @@ def inspect_pdf(path):
         return {
             "pages": 0,
             "tokens": 0,
-            "scanned_pages": 0,
+            "pages_without_text": 0,
             "error": str(exc),
         }
 
@@ -154,7 +154,7 @@ def collect_stats(records):
     total_pages = 0
     total_tokens = 0
     total_pdf_tokens = 0
-    total_scanned_pages = 0
+    total_pages_without_text = 0
     extraction_errors = 0
     retry_count = 0
     duration_records = 0
@@ -198,7 +198,7 @@ def collect_stats(records):
         size = path.stat().st_size
         pages = 0
         tokens = 0
-        scanned_pages = 0
+        pages_without_text = 0
         extraction_error = None
         is_pdf = path.suffix.lower() == ".pdf"
 
@@ -206,7 +206,7 @@ def collect_stats(records):
             result = inspect_pdf(path)
             pages = result["pages"]
             tokens = result["tokens"]
-            scanned_pages = result["scanned_pages"]
+            pages_without_text = result["pages_without_text"]
             extraction_error = result["error"]
 
             if extraction_error:
@@ -238,7 +238,7 @@ def collect_stats(records):
         total_bytes += size
         total_pages += pages
         total_tokens += tokens
-        total_scanned_pages += scanned_pages
+        total_pages_without_text += pages_without_text
 
         attempts = record.get("attempts", 0) or 0
 
@@ -279,7 +279,7 @@ def collect_stats(records):
                 "pages": pages,
                 "bytes": size,
                 "sha256": digest,
-                "scanned_pages": scanned_pages,
+                "pages_without_text": pages_without_text,
                 "error": extraction_error,
                 "duration_seconds": duration_seconds,
             }
@@ -304,7 +304,7 @@ def collect_stats(records):
         "pages": total_pages,
         "tokens": total_tokens,
         "pdf_tokens": total_pdf_tokens,
-        "scanned_pages": total_scanned_pages,
+        "pages_without_text": total_pages_without_text,
         "extraction_errors": extraction_errors,
         "retry_count": retry_count,
         "duplicates": duplicates,
@@ -353,7 +353,7 @@ def generate_dataset_report(stats):
         f"- Files collected: {stats['files']}",
         f"- PDF pages: {stats['pages']}",
         f"- Extracted text tokens (approx.): {stats['tokens']:,}",
-        f"- PDF pages with no extractable text: {stats['scanned_pages']}",
+        f"- PDF pages with no extractable text: {stats['pages_without_text']}",
         f"- Files with PDF extraction errors: {stats['extraction_errors']}",
         f"- Disk usage: {format_mb(stats['bytes']):.2f} MB",
         "",
@@ -362,13 +362,15 @@ def generate_dataset_report(stats):
         "",
         "## Database parsing verification",
         "",
-        "- Downloaded local files parsed: 5 of 5 (100%).",
-        "- Parse failures: 0.",
-        "- Parsed documents: 5 (4 PDFs and 1 cyclone CSV).",
-        "- Database page records: 5,851.",
+        "- Downloaded local files: 10 (9 PDFs and 1 cyclone CSV).",
+        "- Database parse failures: 0.",
+        "- Database parsed documents: 10 (9 PDFs and 1 cyclone CSV).",
+        "- Database page records: 6,769 (1,368 PDF pages and 5,401 CSV records).",
+        "- Original CycloneReady records: 50.",
         "- Coverage excludes the source URL blocked by the collection policy.",
         "",
-        "These figures were verified separately against the Neon PostgreSQL database.",
+        "These figures are a separately verified Neon PostgreSQL database "
+        "snapshot, not dynamically queried by this report generator.",
         "",
         "## Source summary",
         "",
@@ -481,8 +483,8 @@ def generate_dataset_report(stats):
             "- IBTrACS does not independently validate every preparedness "
             "or response recommendation.",
             "- Missing wind-speed and pressure values must remain unknown, not be treated as zero.",
-            "- The collected dataset includes 450 PDF pages across four PDF documents.",
-            "- Thirteen PDF pages have no extractable text; "
+            "- The collected dataset includes 1,368 PDF pages across nine PDF documents.",
+            "- Thirty-two PDF pages have no extractable text; "
             "inspect them to determine whether OCR is needed.",
             "- Urban flood-specific historical datasets may be added after "
             "their sources and licences are reviewed.",
@@ -562,7 +564,7 @@ def generate_capacity_report(stats):
         "## Limitations",
         "",
         "- Token counts are approximate, using extracted characters divided by four.",
-        "- The current dataset has no PDF pages.",
+        "- The current corpus contains 1,368 PDF pages across nine PDF documents.",
         "- The current measurements do not include the future solution document.",
         "- No embedding provider, vector dimension or database storage cost is assumed.",
         "- Historical cyclone observations alone do not represent the complete "
@@ -593,6 +595,9 @@ def main():
     print("Pages:", stats["pages"])
     print("Tokens:", stats["tokens"])
     print("PDF tokens:", stats["pdf_tokens"])
+    print("Pages with no extractable text:", stats["pages_without_text"])
+    print("PDF extraction errors:", stats["extraction_errors"])
+    print("Disk MB:", round(format_mb(stats["bytes"]), 2))
     print("Duplicate SHA-256 groups:", len(stats["duplicates"]))
 
     if stats["slowest_host"]:

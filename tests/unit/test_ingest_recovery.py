@@ -35,12 +35,15 @@ def recovery_db(tmp_path):
 def test_recovery_requeues_interrupted_items_and_marks_exhausted_dead(recovery_db, monkeypatch):
     """Interrupted items are requeued; exhausted items become dead."""
 
+    deleted_keys = []
+
     class FakeRedisPool:
         async def exists(self, key):
             return False
 
-        async def delete(self, key):
-            return 1
+        async def delete(self, *keys):
+            deleted_keys.extend(keys)
+            return len(keys)
 
         async def aclose(self):
             pass
@@ -116,6 +119,13 @@ def test_recovery_requeues_interrupted_items_and_marks_exhausted_dead(recovery_d
         "queued",
         "queued",
         "dead",
+    ]
+
+    assert deleted_keys == [
+        f"arq:job:ingest:{item_ids[0]}",
+        f"arq:result:ingest:{item_ids[0]}",
+        f"arq:in-progress:ingest:{item_ids[0]}",
+        f"arq:retry:ingest:{item_ids[0]}",
     ]
 
 
