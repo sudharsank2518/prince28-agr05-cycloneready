@@ -112,3 +112,35 @@ def test_invalid_chunk_settings_are_rejected():
 
     with pytest.raises(ValueError):
         chunk_document(parsed, chunk_tokens=10, chunk_overlap=10)
+
+
+def test_structure_strategy_repeats_table_header_when_splitting():
+    header = "| Item | Action |"
+    separator = "|------|--------|"
+    rows = [
+        "| A | Check drains and clear debris |",
+        "| B | Move supplies to higher ground |",
+        "| C | Prepare emergency contact list |",
+    ]
+
+    parsed = make_document("\n".join([header, separator, *rows]))
+
+    chunks = chunk_document(
+        parsed,
+        strategy="structure",
+        chunk_tokens=20,
+        chunk_overlap=2,
+    )
+
+    assert len(chunks) > 1
+    assert all(chunk.kind == "table" for chunk in chunks)
+
+    for chunk in chunks:
+        assert header in chunk.text
+        assert separator in chunk.text
+        assert chunk.tokens <= 20
+
+    combined_text = "\n".join(chunk.text for chunk in chunks)
+
+    for row in rows:
+        assert combined_text.count(row) == 1
