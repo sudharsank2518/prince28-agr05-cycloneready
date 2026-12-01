@@ -133,6 +133,9 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
                 source_url=record.get("url"),
                 licence=record.get("licence"),
                 parsed=parsed,
+                chunk_strategy=settings.chunk_strategy,
+                chunk_tokens=settings.chunk_tokens,
+                chunk_overlap=settings.chunk_overlap,
             )
 
             if metadata is not None:

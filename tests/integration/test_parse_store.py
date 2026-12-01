@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from cycloneready.config import Settings
 from cycloneready.db.models import (
+    Chunk,
     CycloneObservation,
     Document,
     Page,
@@ -30,6 +31,7 @@ async def db_session(database_url):
     try:
         async with make_sessionmaker(engine)() as session, session.begin():
             await session.execute(select(ParseFailure))
+            await session.execute(Chunk.__table__.delete())
             await session.execute(Page.__table__.delete())
             await session.execute(Document.__table__.delete())
             await session.execute(ParseFailure.__table__.delete())
@@ -265,3 +267,73 @@ async def test_reingestion_replaces_observations_without_duplicates(db_session):
 
     assert len(observations) == 1
     assert observations[0].storm_id == "TEST20261201"
+
+
+async def test_save_document_stores_and_replaces_chunks(db_session):
+    first = ParsedDoc(
+        parser="test",
+        kind="pdf",
+        title="Chunk Test",
+        pages=[
+            ParsedPage(
+                page_no=1,
+                text="Cyclone warning. Prepare an emergency kit. Follow official alerts.",
+                headings=["Preparedness"],
+            )
+        ],
+    )
+
+    document = await save_document(
+        db_session,
+        path="data/raw/test/chunks.pdf",
+        sha256="b" * 64,
+        source_url=None,
+        licence=None,
+        parsed=first,
+    )
+
+    chunks = list(
+        (
+            await db_session.scalars(
+                select(Chunk).where(Chunk.document_id == document.id).order_by(Chunk.ordinal)
+            )
+        ).all()
+    )
+
+    assert chunks
+    assert all(chunk.strategy == "structure" for chunk in chunks)
+    assert all(chunk.text.strip() for chunk in chunks)
+
+    second = ParsedDoc(
+        parser="test",
+        kind="pdf",
+        title="Chunk Test Updated",
+        pages=[
+            ParsedPage(
+                page_no=1,
+                text="Updated flood safety instructions. Move to higher ground.",
+                headings=["Flood Safety"],
+            )
+        ],
+    )
+
+    await save_document(
+        db_session,
+        path="data/raw/test/chunks.pdf",
+        sha256="b" * 64,
+        source_url=None,
+        licence=None,
+        parsed=second,
+    )
+
+    updated_chunks = list(
+        (
+            await db_session.scalars(
+                select(Chunk).where(Chunk.document_id == document.id).order_by(Chunk.ordinal)
+            )
+        ).all()
+    )
+
+    assert updated_chunks
+    assert all("Updated flood safety" in chunk.text for chunk in updated_chunks)
+    assert len(updated_chunks) == 1
