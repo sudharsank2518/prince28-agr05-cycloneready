@@ -48,7 +48,16 @@ def client(tmp_path):
 
     async def setup_database():
         async with app.state.engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(
+                lambda sync_connection: Base.metadata.create_all(
+                    sync_connection,
+                    tables=[
+                        table
+                        for table in Base.metadata.sorted_tables
+                        if table.name != "embedding_cache"
+                    ],
+                )
+            )
 
         async with app.state.sessionmaker() as session:
             for record in SAMPLE:

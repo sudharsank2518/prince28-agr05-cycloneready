@@ -23,7 +23,16 @@ def recovery_db(tmp_path):
 
     async def create_schema():
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(
+                lambda sync_connection: Base.metadata.create_all(
+                    sync_connection,
+                    tables=[
+                        table
+                        for table in Base.metadata.sorted_tables
+                        if table.name != "embedding_cache"
+                    ],
+                )
+            )
 
     asyncio.run(create_schema())
 
