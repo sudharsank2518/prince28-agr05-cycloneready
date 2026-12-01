@@ -1,4 +1,4 @@
-"""ARQ worker for downloading, parsing, and storing documents."""
+"""ARQ worker for downloading, parsing, storing, and embedding documents."""
 
 import asyncio
 from pathlib import Path
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from cycloneready.config import Settings
 from cycloneready.db.models import IngestItem
+from cycloneready.ingest.embed import embed_chunks
 from cycloneready.ingest.fetch import Fetcher
 from cycloneready.ingest.parse import parse_file
 from cycloneready.ingest.store import save_document
@@ -47,10 +48,12 @@ def _ibtracs_metadata() -> DocMeta:
 
 
 async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
-    """Process one queued document."""
+    """Process one queued document and cache its chunk embeddings."""
 
     settings: Settings = ctx["settings"]
     sessionmaker: async_sessionmaker = ctx["sessionmaker"]
+    embedder = ctx["embedder"]
+    pace = ctx.get("embed_pace")
 
     # Mark the item as processing and increment its attempt count.
     async with sessionmaker() as session:
@@ -100,8 +103,6 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
         metadata = None
 
         if parsed.parser == "ibtracs_csv":
-            # Observations are already extracted by the CSV parser.
-            # Do not send the entire dataset to the LLM.
             metadata = _ibtracs_metadata()
         else:
             page_texts = [page.text for page in parsed.pages]
@@ -110,7 +111,6 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
             if chunks:
                 prompt_path = settings.prompts_dir / "extract_v1.md"
                 prompt = prompt_path.read_text(encoding="utf-8")
-
                 metadata_results = []
 
                 for chunk in chunks:
@@ -124,7 +124,7 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
 
                 metadata = merge_metadata(metadata_results)
 
-        # Save the document, pages, metadata, and completed queue status.
+        # Save document and chunks first, in their own transaction.
         async with sessionmaker() as session, session.begin():
             document = await save_document(
                 session=session,
@@ -138,12 +138,27 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
                 chunk_overlap=settings.chunk_overlap,
             )
 
+            document_id = document.id
+
             if metadata is not None:
                 document.metadata_ = {
                     **(document.metadata_ or {}),
                     **metadata.model_dump(),
                 }
 
+        # Embed in a separate session because embed_chunks commits each batch.
+        async with sessionmaker() as session:
+            result = await embed_chunks(
+                session,
+                embedder,
+                settings.chunk_strategy,
+                batch=settings.embed_batch,
+                pace=pace,
+                document_id=document_id,
+            )
+
+        # Mark completed only after all document embeddings succeed.
+        async with sessionmaker() as session, session.begin():
             item = await session.get(IngestItem, item_id)
 
             if item is not None:
@@ -151,10 +166,13 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
                 item.pages = len(parsed.pages)
                 item.error = ""
 
-        print(f"Ingestion completed: item={item_id}, pages={len(parsed.pages)}")
+        print(
+            f"Ingestion completed: item={item_id}, "
+            f"pages={len(parsed.pages)}, "
+            f"new_vectors={result['embedded']}"
+        )
 
     except asyncio.CancelledError:
-        # If ARQ cancels a job, return the item to the queue.
         async with sessionmaker() as session, session.begin():
             item = await session.get(IngestItem, item_id)
 
@@ -176,8 +194,7 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
         print(f"Ingestion permanently failed: item={item_id}: {exc}")
 
     except Exception as exc:
-        # Daily quota exhaustion is not a normal retryable failure.
-        # Keep the item queued and restore the attempt consumed by this run.
+        # Daily quota exhaustion must not consume an ingestion attempt.
         if getattr(exc, "quota_exhausted", False):
             async with sessionmaker() as session, session.begin():
                 item = await session.get(IngestItem, item_id)
@@ -208,6 +225,5 @@ async def ingest_document(ctx: dict[str, Any], item_id: int) -> None:
 
             item.status = "queued"
 
-        # ARQ retries the job after a short delay.
         delay = min(300, 60 * (2 ** (item.attempts - 1)))
         raise Retry(defer=delay) from exc
