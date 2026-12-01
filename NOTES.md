@@ -477,14 +477,42 @@ External source permissions are not a blocker for creating and testing this orig
 
 ## 5. Capacity Report
 
-- External manifest-backed corpus size: 0 documents and 0 pages.
-- Original PDF test corpus: 10 documents and 20 pages.
-- Tokens per page for the external corpus: Not measured.
-- Embedding cost for a larger external corpus: Not calculated.
-- PostgreSQL capacity against a larger external document corpus: Not yet verified.
-- The expected effect of a 10x corpus increase is documented in `docs/CAPACITY.md`.
+### External Manifest-Backed Corpus
 
-The original PDF test corpus supports parser benchmarking but should not be treated as a representative collection of official external documents for production capacity estimates.
+- Downloaded files: 10 (9 PDFs and 1 cyclone CSV).
+- PDF pages: 1,368.
+- Approximate extracted tokens across supported files: 4,701,867.
+- PDF-only extracted tokens: 678,865.
+- PDF pages without extractable text: 32.
+- PDF extraction errors: 0.
+- Total local corpus disk usage: 110.55 MB.
+- Estimated 500-token chunks: approximately 9,404.
+- Duplicate SHA-256 groups: 0.
+
+These are local manifest and file measurements. Token counts are approximate, and the report generator does not dynamically query PostgreSQL.
+
+### Database Verification
+
+- Parsed documents: 10 (9 PDFs and 1 cyclone CSV).
+- Original CycloneReady records: 50.
+- Total database documents: 60.
+- Database page records: 6,769 (1,368 PDF pages and 5,401 CSV records).
+- Parse failures: 0.
+
+Database figures were verified separately against Neon PostgreSQL.
+
+### Original Synthetic Test Corpus
+
+- Original PDF test corpus: 10 documents and 20 pages.
+- This corpus is separate from the external manifest-backed corpus.
+- It supports parser benchmarking and must not be counted as additional external documents.
+
+### Limitations
+
+- Reuse terms for some manually collected government publications remain unresolved.
+- The corpus is not a representative measure of every possible future production workload.
+- Larger-scale embedding and storage costs have not been established.
+- See `docs/CAPACITY.md` for the detailed capacity analysis.
 
 ## 6. Remaining Work and Limitations
 
@@ -495,21 +523,22 @@ The original PDF test corpus supports parser benchmarking but should not be trea
   - Run 2 skipped the completed file and downloaded the interrupted file.
   - Run 3 skipped both files.
   - Verified manifest entries and SHA-256 hashes.
-- [ ] Upload actual external corpus documents to local Silo if external-source collection is undertaken.
-- [ ] Measure a representative external document sample if required for capacity planning.
-- [ ] Update capacity estimates using measured external corpus data.
-- [x] Record original test corpus metrics and PDF parser comparison results.
-- [ ] Verify duplicate detection against a larger external collected corpus if one is added.
+- [ ] Upload actual external corpus documents to local Silo; only the uploader dry-run has been verified.
+- [x] Measure the collected manifest-backed corpus: 10 files (9 PDFs and 1 CSV).
+- [x] Update capacity estimates using the measured corpus; see `docs/CAPACITY.md`.
+- [x] Verify duplicate SHA-256 detection against the collected corpus; 0 duplicate groups found.
 
 ## 7. Day 6 Status
 
 Downloader implementation, ETag handling, source-review documentation, reporting, duplicate-detection implementation, local object storage setup and automated tests are completed and verified.
 
-The Silo uploader dry-run and code-quality checks have also been verified.
+The downloader's interrupted-run and restart behavior has been verified. The full downloader test suite passes (28 tests).
 
-An original project-authored PDF test corpus has been generated and verified. External-source collection, external corpus upload and production-scale capacity measurements remain separate future tasks.
+A 10-file external manifest-backed corpus (9 PDFs and 1 cyclone CSV) has been collected and measured locally. Its report and capacity estimates have been updated. Database counts were independently verified against Neon PostgreSQL.
 
-**Day 6 implementation and original test corpus preparation are completed. External corpus collection remains optional and dependent on source requirements.**
+The Silo uploader dry-run has been verified, but uploading the external corpus to Silo remains pending. Reuse terms for some manually collected publications remain unresolved, and production-scale capacity estimates have not been established.
+
+**Day 6 implementation, downloader verification and corpus measurement are completed. Silo upload and resolution of outstanding source reuse terms remain pending.**
 
 ---
 
@@ -1309,4 +1338,51 @@ Remaining Git review, final test verification and any required documentation com
 - The four dead-letter items already have corresponding saved documents in the database. They were not eligible for retry.
 - The 6,221 pages recorded on ingestion items and 6,769 pages saved in the database are different measurements.
 - Added three learning points covering Redis queues, retry/dead-letter handling, and queue-versus-database status.
-- Worker-kill and recovery demonstration remains pending; it must be tested without creating duplicate documents.
+- At the time of this report snapshot, worker-kill and recovery verification was still pending. It was subsequently completed and documented in the section below.
+
+## Day 10 — 20-Item Worker Kill and Recovery Verification
+
+Verified on 2026-12-01 using an isolated local test environment.
+
+- Test job: `recovery20treekill_20261201`
+- Requested and seeded: 20 ingestion items.
+- Database: local PostgreSQL `app_test` on port 5433.
+- Redis: isolated database 1 (`redis://localhost:6379/1`).
+- Test source: local HTTP server at `127.0.0.1:8765`.
+- Production database and Redis were not used.
+
+### Worker Kill Evidence
+
+- Started the ARQ worker and observed item 81 enter processing.
+- The test server created the first-request marker while the CSV request was in progress.
+- The PowerShell kill script identified worker root PID 22272 and terminated its process tree using `taskkill /T /F`.
+- Windows reported successful termination of PIDs 24608, 3564, and 22272.
+- A subsequent process query returned no matching ARQ worker processes.
+- Database snapshot immediately after termination:
+  - Processing: 1 item, 1 attempt.
+  - Queued: 19 items, 0 attempts.
+  - Total: 20 items.
+
+### Recovery Evidence
+
+- Restarted the ARQ worker with the same local database and Redis settings.
+- The replacement worker processed items 82–100 successfully.
+- Interrupted item 81 was re-enqueued and completed successfully.
+- Each item inserted one observation and completed with one page.
+
+### Final Database Verification
+
+Final read-only inspection of the test job showed:
+
+| Status | Items |
+|---|---:|
+| Completed | 20 |
+| Queued | 0 |
+| Processing | 0 |
+| Failed/dead | 0 |
+
+- Requested: 20 items.
+- Completed: 20 items.
+- Total attempts: 21. Item 81 was attempted once before termination and once after recovery; the other 19 items were each attempted once.
+
+**Result:** The 20-item worker process-tree kill and recovery test passed. The interrupted item was recovered and all 20 items completed. This is local test evidence, separate from the production ingestion report.
