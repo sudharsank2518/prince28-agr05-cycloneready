@@ -5,11 +5,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cycloneready.db.models import (
+    Chunk,
     CycloneObservation,
     Document,
     Page,
     ParseFailure,
 )
+from cycloneready.ingest.chunk import chunk_document
 from cycloneready.ingest.parse import ParsedDoc
 
 
@@ -39,8 +41,11 @@ async def save_document(
     source_url: str | None,
     licence: str | None,
     parsed: ParsedDoc,
+    chunk_strategy: str = "structure",
+    chunk_tokens: int = 400,
+    chunk_overlap: int = 60,
 ) -> Document:
-    """Save a parsed document, its pages, and its cyclone observations."""
+    """Save a parsed document, its pages, chunks, and cyclone observations."""
 
     external_id = document_id(sha256)
 
@@ -83,8 +88,9 @@ async def save_document(
             "path": path,
         }
 
-        # Remove old pages before inserting updated pages.
+        # Remove old pages and chunks before inserting updated data.
         await session.execute(delete(Page).where(Page.document_id == document.id))
+        await session.execute(delete(Chunk).where(Chunk.document_id == document.id))
 
         # Remove old cyclone observations before reprocessing.
         await session.execute(
@@ -101,6 +107,32 @@ async def save_document(
                 headings=page.headings,
             )
         )
+
+    # Generate and save document chunks.
+    generated_chunks = chunk_document(
+        parsed,
+        strategy=chunk_strategy,
+        chunk_tokens=chunk_tokens,
+        chunk_overlap=chunk_overlap,
+    )
+    session.add_all(
+        [
+            Chunk(
+                document_id=document.id,
+                strategy=item.strategy,
+                ordinal=item.ordinal,
+                kind=item.kind,
+                page_no=item.page_no,
+                page_end=item.page_end,
+                headings=item.headings,
+                metadata_=item.metadata,
+                tokens=item.tokens,
+                sha256=item.sha256,
+                text=item.text,
+            )
+            for item in generated_chunks
+        ]
+    )
 
     # Save cyclone observations in batches.
     if parsed.observations:
