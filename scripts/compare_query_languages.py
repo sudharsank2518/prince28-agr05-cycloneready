@@ -10,7 +10,7 @@ from cycloneready.config import get_settings
 from cycloneready.db.models import Chunk, Document, EmbeddingCache
 from cycloneready.ingest.embed import build_embedder, cosine
 
-LOCAL_DATABASE_URL = "postgresql+asyncpg://app:app@localhost:5433/app"
+LOCAL_DATABASE_URL = "postgresql+asyncpg://app:app@localhost:5433/app"  # pragma: allowlist secret
 
 ENGLISH = "What are the three dimensions of flooding described in the NDMA guidelines?"
 TAMIL = "NDMA வழிகாட்டுதல்களில் குறிப்பிடப்பட்டுள்ள வெள்ளத்தின் மூன்று பரிமாணங்கள் யாவை?"
