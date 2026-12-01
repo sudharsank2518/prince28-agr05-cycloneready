@@ -54,3 +54,51 @@ Fixed chunking produces fewer chunks and strictly respects the token target, but
 - Strategy: `structure`
 - Target: 400 tokens
 - Overlap: 60 tokens
+
+## 250-token stretch benchmark
+
+Repeated the benchmark with `CHUNK_TOKENS=250` and the same 60-token overlap.
+
+| Metric | Fixed | Structure-aware |
+|---|---:|---:|
+| Chunks | 25,700 | 25,932 |
+| Average tokens | 227.7 | 224.7 |
+| Maximum tokens | 250 | 386 |
+| Over 250 tokens | 0 | 24 |
+
+Compared with the 400-token baseline, the smaller target increased the number of chunks by approximately 56% for fixed chunking and 55% for structure-aware chunking.
+
+## Oversized chunk investigation
+
+The 24 structure-aware chunks exceeding the 250-token target were traced to five PDFs:
+
+| Document | Oversized chunks | Maximum tokens |
+|---|---:|---:|
+| Cyclone Risk Management Training Module | 13 | 386 |
+| IMD Cyclone Warning SOP | 6 | 284 |
+| Urban Flooding Guidelines | 2 | 332 |
+| NDMA Management of Floods | 2 | 256 |
+| NIDM Training Module Urban Risk Mitigation | 1 | 254 |
+
+Inspected all 13 oversized chunks in the document with the highest count. All were classified as `table` chunks. They included training schedules, hazard classifications, responsibility matrices, evacuation arrangements and cyclone response statistics.
+
+The 24 oversized chunks represent approximately 0.09% of all structure-aware chunks in the 250-token benchmark.
+
+## Stretch evaluation decision
+
+Keep the 400-token structure-aware configuration as the production default.
+
+The 250-token experiment creates substantially more chunks. Its oversized structure-aware chunks are concentrated in long tables, where preserving related rows and context can be more useful than forcing a strict token limit.
+
+Do not split these tables blindly. Revisit table-specific splitting when retrieval-quality evaluation is available, using questions that require information from multiple rows.
+
+
+## Semantic chunking — deferred
+
+Semantic chunking was not implemented in Day 11.
+
+The current project does not contain an embedding model, sentence-transformer integration, or vector-search implementation. Introducing semantic chunking now would add model dependencies, embedding computation, processing cost and configuration complexity before a retrieval-quality baseline is available.
+
+Structure-aware chunking is the current choice because it preserves document headings and structural blocks such as tables and lists.
+
+Semantic chunking can be reconsidered in a later retrieval milestone. It should be compared against the current structure-aware baseline using representative CycloneReady questions, retrieval relevance, answer quality, latency and processing cost.
