@@ -26,6 +26,7 @@ The selected local embedding model is `BAAI/bge-base-en-v1.5`.
 | BGE Base (local, structure) | 768 | 2,878 | 100% | 8.43 MiB |
 | BGE Base (local, fixed) | 768 | 2,613 | 100% | 7.66 MiB |
 | Gemini Embedding 001 | 768 | 994 | 34.5% | 2.91 MiB |
+| Multilingual MPNet (local, structure) | 768 | 2,878 | 100% | 8.43 MiB |
 
 Vector payload is estimated using 4 bytes per dimension (float32). These estimates exclude database row overhead, indexes and other PostgreSQL storage.
 
@@ -69,22 +70,45 @@ Gemini evaluation could not be completed because the Gemini Free Tier daily embe
 
 BGE Base is selected for the current local evaluation because it provides full corpus coverage without depending on the exhausted API quota. This is an operational choice, not evidence that BGE has better retrieval quality than Gemini.
 
+### Comparison of two local embedding models
+
+Both models were evaluated using the same 10-question evaluation set (9 answerable and 1 unanswerable), the same 2,878 structure-aware chunks, and 768 dimensions. Both models achieved 100% cache coverage.
+
+| Metric | BGE Base | Multilingual MPNet |
+|---|---:|---:|
+| Model | `local:BAAI/bge-base-en-v1.5` | `local:sentence-transformers/paraphrase-multilingual-mpnet-base-v2` |
+| Dimensions | 768 | 768 |
+| Cached chunks | 2,878 | 2,878 |
+| Cache coverage | 100% | 100% |
+| Estimated vector memory | 8.43 MiB | 8.43 MiB |
+| Hit@5 | 0.778 (7/9) | 0.333 (3/9) |
+| MRR | 0.556 | 0.333 |
+| Average query embedding time | 27.18 ms | 44.63 ms |
+| Average retrieval time | 360.97 ms | 386.05 ms |
+| Unanswerable R06 top score | 0.6301 | 0.5442 |
+
+BGE Base achieved higher Hit@5 and MRR and lower measured query embedding and retrieval latency in this evaluation. Both models had complete corpus coverage and the same estimated vector memory because they use the same number of dimensions and vectors.
+
+BGE Base remains the selected model for the current CycloneReady prototype. Although Multilingual MPNet supports multilingual text, it performed less effectively on this particular evaluation set. Its multilingual capability should not be interpreted as evidence of better Tamil retrieval without further testing.
+
+This is a small 10-question benchmark, not a statistically conclusive comparison or proof of universal model superiority. The single unanswerable question is also insufficient to establish a safe refusal threshold.
+
 ## Similarity scores and refusal threshold
 
-The unanswerable question R06, asking for the current Adyar River water level, received a top similarity score of 0.6301 with both chunking strategies.
+The unanswerable question R06, asking for the current Adyar River water level, received a top similarity score of 0.6301 with BGE Base using both chunking strategies. With Multilingual MPNet and structure chunking, its top score was 0.5442.
 
-This score is only an observation from one unanswerable test question. It is not enough to establish a safe production refusal threshold.
+These scores are only observations from one unanswerable test question. They are not enough to establish a safe production refusal threshold.
 
 Some answerable questions also received high top scores but failed to retrieve their expected target in the top five:
 
-- R01: top score 0.7752, expected target not retrieved in the top five.
-- R03: top score 0.7307 with structure chunking and 0.7096 with fixed chunking; expected target not retrieved in the top five.
+- R01: BGE Base structure top score 0.7752, expected target not retrieved in the top five.
+- R03: BGE Base top score 0.7307 with structure chunking and 0.7096 with fixed chunking; expected target not retrieved in the top five.
 
 Therefore, a high similarity score does not guarantee that the retrieved content answers the question. A threshold based only on the top similarity score could allow irrelevant results through.
 
 For the current prototype:
 
-- Treat 0.6301 as an observed negative-example score, not a validated cutoff.
+- Treat 0.6301 and 0.5442 as observed negative-example scores, not validated cutoffs.
 - Do not use a similarity-only threshold as the sole answer/refusal decision.
 - Require retrieved evidence to support the generated answer.
 - Expand the evaluation set with more answerable and unanswerable questions before selecting a production threshold.
