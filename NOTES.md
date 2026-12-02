@@ -1567,3 +1567,36 @@ This is a small 10-question benchmark and does not establish universal model sup
 - Final local `main` updated to include merge commit `4a97792`.
 
 **Result:** Day 12 embedding implementation, two-model comparison, cache re-run verification, vector storage documentation, retrieval evaluation, stretch experiments, tests and GitHub delivery completed successfully.
+
+### English/Tamil Retrieval Experiment — Detailed Results
+
+A paired retrieval experiment compared the English question with its Tamil translation against the same structure-aware chunk corpus.
+
+**Evaluation target**
+- Expected document: `f-2fc4518a29c249c91d22`
+- Expected page: 34
+- English query: `What are the three dimensions of flooding described in the NDMA guidelines?`
+- Tamil query: `NDMA வழிகாட்டுதல்களில் விவரிக்கப்பட்டுள்ள வெள்ளத்தின் மூன்று பரிமாணங்கள் யாவை?`
+- Verified target-page content: inundation, drainage congestion and erosion.
+
+**Full-rank comparison**
+
+| Model | English target rank | Tamil target rank | English Hit@5 | Tamil Hit@5 |
+|---|---:|---:|---|---|
+| BGE Base | 13 | 926 | No | No |
+| Multilingual MPNet | 185 | 260 | No | No |
+
+Both models used 768-dimensional embeddings and the same structure-aware corpus cache. The diagnostic script reported 2,882 joined chunk rows; this is a query-row count and should not be interpreted as the 2,878 unique cached chunks reported by the main benchmark.
+
+**Observations**
+- Neither model ranked the expected document/page in the top five for this question in either language.
+- BGE Base ranked the English target higher than Multilingual MPNet (13 versus 185).
+- Multilingual MPNet ranked the Tamil target higher than BGE Base (260 versus 926).
+- Both models ranked the Tamil target lower than the English target in this experiment.
+- The target page was independently verified to exist in the database and contain the expected flood-dimension information.
+
+**Limitations**
+- This experiment uses one translated question only; it is not sufficient to establish general Tamil or multilingual retrieval performance.
+- The results do not establish that either model reliably supports Tamil retrieval.
+- A failed top-five retrieval is a measured negative result, not evidence that the target content is absent.
+- These ranks are diagnostic evidence and do not change the original 10-question English benchmark or its model-selection decision.
