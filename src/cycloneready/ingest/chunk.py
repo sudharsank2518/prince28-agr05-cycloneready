@@ -232,7 +232,9 @@ def chunk_document(
                     kind=kind,
                     page_no=page.page_no,
                     page_end=page.page_no,
-                    headings=list(page.headings),
+                    headings=list(
+                        page.headings or [parsed.title.strip() or f"Page {page.page_no}"]
+                    ),
                     metadata={
                         "parser": parsed.parser,
                         "document_kind": parsed.kind,

@@ -61,6 +61,15 @@ def test_structure_strategy_preserves_headings():
     assert all(chunk.headings == ["Cyclone Preparedness", "Evacuation"] for chunk in chunks)
 
 
+def test_chunks_use_document_title_when_page_has_no_heading():
+    parsed = make_document("Front matter without a detected heading.")
+
+    chunks = chunk_document(parsed, strategy="structure")
+
+    assert chunks
+    assert all(chunk.headings == ["Test document"] for chunk in chunks)
+
+
 def test_structure_strategy_detects_markdown_table():
     parsed = make_document(
         "Safety information:\n\n"
