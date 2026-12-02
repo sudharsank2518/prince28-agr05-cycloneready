@@ -1386,3 +1386,184 @@ Final read-only inspection of the test job showed:
 - Total attempts: 21. Item 81 was attempted once before termination and once after recovery; the other 19 items were each attempted once.
 
 **Result:** The 20-item worker process-tree kill and recovery test passed. The interrupted item was recovered and all 20 items completed. This is local test evidence, separate from the production ingestion report.
+
+## Day 11 — Structure-Aware Document Chunking
+
+Completed implementation and merged on 2026-12-01.
+
+### Implementation
+
+- Added configurable document chunking settings:
+  - Strategy: `structure` (default)
+  - Target chunk size: 400 tokens
+  - Overlap: 60 tokens
+- Implemented two chunking strategies:
+  - Fixed-size chunking with overlap.
+  - Structure-aware chunking that preserves document structure such as headings, paragraphs, tables, and lists.
+- Added the `chunks` database table with document relationships, chunk metadata, page information, token estimates, and SHA-256 hashes.
+- Added and successfully applied the Alembic migration:
+  `0a8c84c09105_add_document_chunks.py`
+- Integrated chunk generation and storage into the ingestion store and worker.
+- Added unit and integration tests for chunking and chunk replacement during document reprocessing.
+
+### Chunking Evaluation
+
+Evaluated both strategies using the existing parsed corpus.
+
+Full corpus:
+- Documents: 10
+- Pages: 6,769
+
+| Metric | Fixed | Structure-aware |
+|---|---:|---:|
+| Chunks | 16,518 | 16,786 |
+| Average tokens | 320.7 | 314.7 |
+| Maximum tokens | 400 | 407 |
+| Over target | 0 | 3 |
+
+PDF-only evaluation:
+- PDF documents: 9
+- PDF pages: 1,368
+
+| Metric | Fixed | Structure-aware |
+|---|---:|---:|
+| Chunks | 2,614 | 2,882 |
+| Average tokens | 304.4 | 270.7 |
+| Maximum tokens | 400 | 407 |
+| Over target | 0 | 3 |
+| Table chunks | 0 | 402 |
+| List chunks | 0 | 6 |
+| Chunks with headings | 2,601 | 2,868 |
+
+- Inspected 10 representative PDF chunk samples.
+- The structure-aware strategy preserved useful structural information and produced separate table chunks.
+- Selected structure-aware chunking as the default based on the evaluation.
+- Detailed results are documented in `docs/CHUNKING_EVALUATION.md`.
+
+### Testing and Quality Checks
+
+- Unit tests: 157 passed.
+- Integration tests: 20 passed.
+- Ruff lint: passed.
+- Ruff formatting: passed (133 files).
+- Pre-commit hooks: all applicable checks passed.
+- GitHub CI build image: passed.
+- GitHub CI lint and test: passed.
+
+### GitHub Delivery
+
+- Branch: `feat/day-11-chunks`
+- Commit: `84da48c`
+- Pull request: #51
+- Status: Successfully merged into `main` and closed.
+
+### Production Verification
+
+- Health endpoint: `https://cycloneready.onrender.com/health`
+- Response status: `ok`
+- Environment: `production`
+- Deployed version: `ceea5c2ad2696d00bd6d5d0b9a3735e46652d4c5`
+- Deployed version matches the Day 11 merge commit on `main`.
+
+**Result:** Day 11 implementation, evaluation, tests, PR merge, production deployment, and health verification completed successfully.
+
+## Day 12 — Embeddings and Retrieval Evaluation
+
+Completed implementation, evaluation, documentation and merged into `main` on 2026-12-02.
+
+### Embedding Implementation
+
+- Added configurable embedding settings and provider support.
+- Implemented API, local and fake embedding providers.
+- Added batching, retry handling, quota handling and embedding cache support.
+- Added the `embedding_cache` database table and successfully applied its Alembic migration:
+  `abd13507eeff_add_embedding_cache.py`
+- Integrated embedding generation with the ingestion worker.
+- Added unit and integration tests for embedding, caching and worker behavior.
+
+### Embedding Cache Verification
+
+Embedded the structure-aware corpus and verified cache idempotency by running the embedding process a second time.
+
+Corpus and second-run results:
+
+| Metric | Result |
+|---|---:|
+| Unique structure-aware chunks | 2,878 |
+| First-run vectors inserted (BGE Base) | 2,878 |
+| Second-run vectors already cached | 2,878 |
+| Second-run missing vectors | 0 |
+| Second-run new vectors inserted | 0 |
+| Second-run result | Nothing to embed |
+
+The second run confirmed that existing vectors were reused instead of being generated and inserted again.
+
+### Vector Storage Summary
+
+Selected local embedding model: `local:BAAI/bge-base-en-v1.5`
+
+| Property | Value |
+|---|---:|
+| Embedding dimensions | 768 |
+| Embedded chunks / vectors | 2,878 |
+| Cache coverage | 100% |
+| Estimated vector payload | 8.43 MiB |
+| Storage type | PostgreSQL `ARRAY(REAL)` |
+| Cache key | SHA-256, model and dimensions |
+
+Vector memory is estimated using 4 bytes per dimension (float32). The estimate excludes PostgreSQL row overhead, indexes and other database storage.
+
+### Two-Model Embedding Comparison
+
+Compared two local embedding models using the same 10-question retrieval evaluation set (9 answerable and 1 unanswerable), the same 2,878 structure-aware chunks and 768 dimensions.
+
+Both models achieved 100% cache coverage.
+
+| Metric | BGE Base | Multilingual MPNet |
+|---|---:|---:|
+| Model | `local:BAAI/bge-base-en-v1.5` | `local:sentence-transformers/paraphrase-multilingual-mpnet-base-v2` |
+| Dimensions | 768 | 768 |
+| Cached chunks | 2,878 | 2,878 |
+| Cache coverage | 100% | 100% |
+| Estimated vector memory | 8.43 MiB | 8.43 MiB |
+| Hit@5 | 0.778 (7/9) | 0.333 (3/9) |
+| MRR | 0.556 | 0.333 |
+| Average query embedding time | 27.18 ms | 44.63 ms |
+| Average retrieval time | 360.97 ms | 386.05 ms |
+| Unanswerable R06 top similarity | 0.6301 | 0.5442 |
+
+**Model selection:** Selected BGE Base for the current CycloneReady prototype because it achieved higher Hit@5 and MRR and lower measured query embedding and retrieval latency in this evaluation.
+
+This is a small 10-question benchmark and does not establish universal model superiority. Multilingual MPNet's multilingual capability also does not establish better Tamil retrieval without further evaluation.
+
+### Retrieval Evaluation and Additional Experiments
+
+- Evaluated fixed-size and structure-aware chunking using the retrieval evaluation set.
+- Structure-aware chunking achieved Hit@5 of 0.778 and MRR of 0.556.
+- Compared English and Tamil versions of a retrieval query. Neither retrieved the expected target in the top five in this single-question experiment.
+- Checked similarity scores for answerable and unanswerable questions.
+- R06, the unanswerable current Adyar River water-level question, had a top similarity score of 0.6301 with BGE Base and 0.5442 with Multilingual MPNet.
+- These observations are not sufficient to establish a production refusal threshold.
+- Verified cosine similarity with identical normalized vectors: 1.0.
+- Verified FakeEmbedder self-similarity: 1.0.
+
+### Testing and Quality Checks
+
+- Unit tests: 184 passed.
+- Integration tests: 23 passed.
+- Total: 207 tests passed.
+- Ruff lint: passed.
+- Pre-commit hooks: all applicable checks passed.
+- GitHub CI build image: passed.
+- GitHub CI lint and test: passed.
+
+### GitHub Delivery
+
+- Implementation branch: `feat/day-12-embeddings`
+- Implementation pull request: #53 — merged.
+- Documentation branch: `docs/day-12-embedding-comparison`
+- Documentation commit: `afb5f3c`
+- Documentation pull request: #54 — merged.
+- Final local `main` updated to include merge commit `4a97792`.
+
+**Result:** Day 12 embedding implementation, two-model comparison, cache re-run verification, vector storage documentation, retrieval evaluation, stretch experiments, tests and GitHub delivery completed successfully.
