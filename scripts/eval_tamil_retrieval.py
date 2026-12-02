@@ -10,8 +10,6 @@ from cycloneready.config import get_settings
 from cycloneready.db.models import Chunk, Document, EmbeddingCache
 from cycloneready.ingest.embed import build_embedder, cosine
 
-LOCAL_DATABASE_URL = "postgresql+asyncpg://app:app@localhost:5433/app"
-
 QUESTIONS = {
     "ENGLISH": "What are the three dimensions of flooding described in the NDMA guidelines?",
     "TAMIL": ("NDMA வழிகாட்டுதல்களில் விவரிக்கப்பட்டுள்ள வெள்ளத்தின் மூன்று பரிமாணங்கள் யாவை?"),
@@ -33,12 +31,13 @@ async def evaluate_model(model_name: str, strategy: str) -> None:
     print(f"MODEL: {model_name}")
     print("=" * 65)
 
-    engine = create_async_engine(LOCAL_DATABASE_URL, pool_pre_ping=True)
+    settings = get_settings()
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
     Session = async_sessionmaker(engine, expire_on_commit=False)
     embedder = None
 
     try:
-        embedder = build_embedder(get_settings(), model=model_name)
+        embedder = build_embedder(settings, model=model_name)
 
         if embedder is None:
             print("SKIPPED: Could not build embedding provider.")
